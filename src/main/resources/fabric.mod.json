@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "autobark",
+  "version": "${version}",
+
+  "name": "AutoBark",
+  "description": "",
+  "authors": [],
+  "contact": {},
+
+  "license": "Apache-2.0",
+  "icon": "assets/autobark/icon.png",
+
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.ambershadow.autobark.client.AutoBarkClient"]
+  },
+
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "fabric-api": "*",
+    "minecraft": "${minecraft_version}"
+  }
+}

@@ -71,20 +71,12 @@ public class AutoBarkClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         config = Config.load();
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> {
-            dispatcher.register(
-                    ClientCommandManager.literal("autobark")
-                            .executes((ctx) -> {
-                                nextTick = true;
-                                return 0;
-                            }));
-            dispatcher.register(
-                    ClientCommandManager.literal("ab")
-                            .executes((ctx) -> {
-                                nextTick = true;
-                                return 0;
-                            }));
-        });
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(
+                ClientCommandManager.literal("autobark")
+                        .executes((ctx) -> {
+                            nextTick = true;
+                            return 0;
+                        })));
 
         ClientTickEvents.END_CLIENT_TICK.register((client) -> {
             if (nextTick) {

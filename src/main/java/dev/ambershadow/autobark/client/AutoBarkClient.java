@@ -1,146 +1,125 @@
 package dev.ambershadow.autobark.client;
 
 import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.StringUtil;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.util.List;
 import java.util.Random;
-import java.util.concurrent.atomic.AtomicLong;
-
 
 public class AutoBarkClient implements ClientModInitializer {
+    static final Logger LOGGER = LoggerFactory.getLogger("AutoBark");
 
-    // §2Guild
-    // §bCo-op
-    // §9Party
-    private static final String[] triggers = {
-            "mrrow",
-            "purr",
-            "mrrp",
-            "meow",
-            "arf",
-            "awruff",
-            "awruf",
-            "awrf",
-            "awa",
-            "awoo",
-            "woof"
-    };
-
-    private static final String[] barks = {
-            "woof",
-            "arf",
-            "awruf",
-            "awooo",
-            "awruff arf",
-            "awrf",
-            "awawawa",
-            "awruff arf arffff"
-    };
-
-    private static final String[] barkSuffixes = {
-            ":3",
-            "<3",
-            ">~<",
-            "^^",
-    };
-
-    private static final String[] meows = {
-            "meow",
-            "mrrow",
-            "mrrp",
-            "mrrow mrrp~",
-            "purrr!",
-            "mrreow~",
-    };
-
-    private static final String[] meowSuffixes = {
-            ":3",
-            ">~<",
-            ">w<",
-            "^-^",
-    };
+    private static final long COOLDOWN_MS = 1000;
+    private static final Random RANDOM = new Random();
 
     public static Config config;
-    private boolean nextTick = false;
+
+    /** When we last replied, or said a trigger ourselves. */
+    private long lastSpoke;
 
     @Override
     public void onInitializeClient() {
-        config = Config.load();
+        try {
+            config = Config.load();
+        } catch (IOException e) {
+            LOGGER.error("Can't read autobark.json, so AutoBark is off until it's fixed", e);
+            config = new Config();
+            config.enabled = false;
+        }
+
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(
-                ClientCommandManager.literal("autobark")
-                        .executes((ctx) -> {
-                            nextTick = true;
-                            return 0;
-                        })));
-
-        ClientTickEvents.END_CLIENT_TICK.register((client) -> {
-            if (nextTick) {
-                client.setScreen(new SettingsScreen());
-                nextTick = false;
-            }
-        });
-        AtomicLong lastMessage = new AtomicLong(0L);
-        ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
-            if (!config.enabled)
-                return;
-            if ((System.currentTimeMillis() - lastMessage.get()) > 1000){
-                LocalPlayer player;
-                if ((player = Minecraft.getInstance().player) == null)
-                    return;
-                String literal = message.getString();
-                String[] splits = literal.replace("> ", "").split(" ");
-                String username;
-                try {
-                    username = splits[1];
-                    if (splits[1].toLowerCase().contains("vip") || splits[1].toLowerCase().contains("mvp"))
-                        username = splits[2];
-                } catch (ArrayIndexOutOfBoundsException ignored){
-                    return;
-                }
-                if (literal.toLowerCase().contains(player.getPlainTextName().toLowerCase()))
-                    return;
-                boolean isValid = false;
-                for (String string : triggers){
-                    if (literal.replace(username, "").contains(string)) {
-                        isValid = true;
-                        break;
+                ClientCommands.literal("autobark").executes(ctx -> {
+                    // Reload first so edits made while playing apply, and aren't overwritten by the settings screen.
+                    try {
+                        config = Config.load();
+                    } catch (IOException e) {
+                        LOGGER.error("Can't read autobark.json", e);
+                        ctx.getSource().sendError(Component.literal("Can't read autobark.json: " + e.getMessage()));
+                        return 0;
                     }
-                }
-                if (isValid){
-                    String msg = config.bark ? getRandomBark() : getRandomMeow();
-                    lastMessage.set(System.currentTimeMillis());
-                    if (!literal.contains(":"))
-                        return;
-                    if (literal.startsWith("§2Guild"))
-                        player.connection.sendCommand("gc " + msg);
-                    else if (literal.startsWith("§9Party"))
-                        player.connection.sendCommand("pc " + msg);
-                    else if (literal.startsWith("From"))
-                        player.connection.sendCommand("msg " + username.replaceAll(":", "") + " " + msg);
-                    else
-                        player.connection.sendChat(msg);
-                }
-            }
-        });
+
+                    // Deferred because the chat screen closes itself after running the command.
+                    Minecraft client = ctx.getSource().getClient();
+                    client.schedule(() -> client.gui.setScreen(new SettingsScreen()));
+                    return 0;
+                })));
+
+        ClientReceiveMessageEvents.GAME.register(this::onGameMessage);
+        ClientSendMessageEvents.CHAT.register(this::onSendMessage);
+        ClientSendMessageEvents.COMMAND.register(this::onSendMessage);
     }
 
-
-    public static String getRandomBark(){
-        Random random = new Random();
-        String bark = barks[random.nextInt(barks.length)];
-        String suffix = barkSuffixes[random.nextInt(barkSuffixes.length)];
-        return bark + " " + suffix;
+    /**
+     * Starts the cooldown when we say a trigger, so we don't reply to our own message when the server sends it back.
+     * Checking the sender isn't enough, because it's a different name while using /nick.
+     */
+    private void onSendMessage(String message) {
+        if (config.isTriggeredBy(message))
+            lastSpoke = System.currentTimeMillis();
     }
 
-    public static String getRandomMeow(){
-        Random random = new Random();
-        String meow = meows[random.nextInt(meows.length)];
-        String suffix = meowSuffixes[random.nextInt(meowSuffixes.length)];
-        return meow + " " + suffix;
+    private void onGameMessage(Component message, boolean overlay) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (!config.enabled || player == null || System.currentTimeMillis() - lastSpoke <= COOLDOWN_MS)
+            return;
+
+        String text = ChatFormatting.stripFormatting(message.getString());
+        int separator = text.indexOf(": ");
+        if (separator < 0)
+            return;
+
+        // Skip our own messages. "To Name: message" is the echo of a private message we sent.
+        List<String> sender = List.of(text.substring(0, separator).split(" "));
+        if (text.startsWith("To ") || sender.contains(player.getPlainTextName()))
+            return;
+
+        // Only search what was said, so names and ranks can't trigger a reply.
+        if (!config.isTriggeredBy(text.substring(separator + 2)))
+            return;
+
+        String reply = randomReply();
+        if (reply.isEmpty())
+            return;
+
+        lastSpoke = System.currentTimeMillis();
+        player.connection.sendCommand(StringUtil.trimChatMessage(replyCommand(text) + " " + reply));
+    }
+
+    /** Returns the Hypixel command that sends one message to the channel the given message came from. */
+    private static String replyCommand(String text) {
+        if (text.startsWith("Guild > "))
+            return "gc";
+        if (text.startsWith("Officer > "))
+            return "oc";
+        if (text.startsWith("Party > "))
+            return "pc";
+        if (text.startsWith("Co-op > "))
+            return "cc";
+        if (text.startsWith("From "))
+            return "r";
+        return "ac";
+    }
+
+    private static String randomReply() {
+        String reply = config.bark
+                ? pick(config.barks) + " " + pick(config.barkSuffixes)
+                : pick(config.meows) + " " + pick(config.meowSuffixes);
+        // Servers kick players for sending colour codes or control characters.
+        return StringUtil.filterText(ChatFormatting.stripFormatting(reply)).strip();
+    }
+
+    private static String pick(List<String> options) {
+        return options.isEmpty() ? "" : options.get(RANDOM.nextInt(options.size()));
     }
 }
